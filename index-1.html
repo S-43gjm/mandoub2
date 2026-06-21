@@ -342,6 +342,10 @@
     <div class="form-group">
       <select id="mktDetailFilter" style="max-width:100%"></select>
     </div>
+    <div class="grid-2" style="margin-bottom:10px">
+      <div class="form-group"><label>من تاريخ</label><input type="date" id="mktDateFrom"></div>
+      <div class="form-group"><label>إلى تاريخ</label><input type="date" id="mktDateTo"></div>
+    </div>
     <div class="grid-3" style="margin-bottom:10px">
       
       
@@ -361,6 +365,10 @@
     <div class="form-group">
       <select id="drvDetailFilter" style="max-width:100%"></select>
     </div>
+    <div class="grid-2" style="margin-bottom:10px">
+      <div class="form-group"><label>من تاريخ</label><input type="date" id="drvDateFrom"></div>
+      <div class="form-group"><label>إلى تاريخ</label><input type="date" id="drvDateTo"></div>
+    </div>
     <div class="grid-4" style="margin-bottom:10px">
       <div class="stat-card"><div class="num" id="drvOrders">0</div><div class="label">طلبات</div></div>
       <div class="stat-card"><div class="num" id="drvSales">0</div><div class="label">مبيعات</div></div>
@@ -369,7 +377,7 @@
     </div>
     <div class="scroll">
       <table id="drvDetailTable">
-        <thead><tr><th>التاريخ</th><th>المنتج</th><th>كمية</th><th>بيع للزبون</th><th>توصيل م</th><th>يضاف</th><th>الزبون</th><th>المسوق</th><th>الحالة</th></tr></thead>
+        <thead><tr><th>التاريخ</th><th>المنتج</th><th>بيع للزبون</th><th>توصيل م</th><th>يضاف</th><th>الزبون</th><th>المسوق</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -889,13 +897,22 @@ function renderOrders() {
     (o.customerName||'').toLowerCase().includes(q) || (o.productName||'').toLowerCase().includes(q)
   );
   document.querySelector('#ordersTable tbody').innerHTML = filtered.map(o => {
-    const mp = (o.salePrice*o.quantity) - (o.marketerCost*o.quantity) - o.marketerFee;
-    const p = products.find(x => x.id === o.productId);
-    const cost = p ? p.cost : 0;
-    const np = (o.marketerCost*o.quantity) - (cost*o.quantity) - o.driverFee;
+    const marketerCost = o.totalMarketerCost !== undefined ? o.totalMarketerCost : (o.marketerCost||0) * (o.quantity||1);
+    const mp = o.salePrice - marketerCost - o.marketerFee;
+    let cost = 0;
+    if (o.products && o.products.length) {
+      cost = o.products.reduce((s, item) => {
+        const p = products.find(x => x.name === item.productName);
+        return s + (p ? p.cost : 0) * item.quantity;
+      }, 0);
+    } else {
+      const p = products.find(x => x.id === o.productId);
+      cost = (p ? p.cost : 0) * (o.quantity||1);
+    }
+    const np = marketerCost - cost - o.driverFee;
     return `<tr>
-      <td>${o.date||''}</td><td>${o.driverName||''}</td><td>${o.productName||''}</td><td>${o.quantity}</td>
-      <td>${o.salePrice}</td><td>${o.marketerCost}</td>
+      <td>${o.date||''}</td><td>${o.driverName||''}</td><td>${o.productName||''}</td><td>${o.quantity!==undefined?o.quantity:(o.products?o.products.length:1)}</td>
+      <td>${o.salePrice}</td><td>${marketerCost}</td>
       <td>${o.driverFee}</td><td>${o.marketerFee}</td>
       <td><strong>${mp}</strong></td><td><strong style="color:#1b5e20">${np}</strong></td>
       <td><button class="btn btn-danger" onclick="deleteOrder(${o.id})" style="padding:3px 7px;font-size:10px">حذف</button></td>
@@ -903,11 +920,20 @@ function renderOrders() {
   }).join('');
   let totalSales = 0, totalNet = 0, totalMarketer = 0;
   orders.forEach(o => {
-    const p = products.find(x => x.id === o.productId);
-    const cost = p ? p.cost : 0;
-    totalSales += o.salePrice * o.quantity;
-    totalMarketer += (o.salePrice*o.quantity) - (o.marketerCost*o.quantity) - o.marketerFee;
-    totalNet += (o.marketerCost*o.quantity) - (cost*o.quantity) - o.driverFee;
+    const marketerCost = o.totalMarketerCost !== undefined ? o.totalMarketerCost : (o.marketerCost||0) * (o.quantity||1);
+    let cost = 0;
+    if (o.products && o.products.length) {
+      cost = o.products.reduce((s, item) => {
+        const p = products.find(x => x.name === item.productName);
+        return s + (p ? p.cost : 0) * item.quantity;
+      }, 0);
+    } else {
+      const p = products.find(x => x.id === o.productId);
+      cost = (p ? p.cost : 0) * (o.quantity||1);
+    }
+    totalSales += o.salePrice;
+    totalMarketer += o.salePrice - marketerCost - o.marketerFee;
+    totalNet += marketerCost - cost - o.driverFee;
   });
   document.getElementById('statTotal').textContent = orders.length;
   document.getElementById('statSales').textContent = totalSales;
@@ -931,7 +957,10 @@ function renderInv() {
   list.forEach(d => {
     const initial = inventory[d.name] || [];
     initial.forEach(([prod, qty]) => {
-      const sold = orders.filter(o => o.driverId === d.id && o.productName === prod).reduce((s,o) => s + o.quantity, 0);
+      const sold = orders.filter(o => o.driverId === d.id).reduce((s,o) => {
+        if (o.products && o.products.length) return s + (o.products.find(p=>p.productName===prod)?.quantity||0);
+        return s + (o.productName===prod ? (o.quantity||0) : 0);
+      }, 0);
       rows.push({driverId: d.id, driverName: d.name, prod, qty, sold, current: qty - sold});
     });
   });
@@ -1141,7 +1170,7 @@ document.getElementById('copyInvBtn').onclick = () => {
 function renderMoney() {
   const rows = drivers.map((d, i) => {
     const drvOrders = orders.filter(o => o.driverId === d.id);
-    const added = drvOrders.reduce((s,o) => s + (o.salePrice*o.quantity) - o.driverFee, 0);
+    const added = drvOrders.reduce((s,o) => s + o.salePrice - o.driverFee, 0);
     const paid = payments.filter(p => p.type === 'driver' && p.targetId === d.id).reduce((s,p) => s + p.amount, 0);
     return {i: i+1, d, added, paid, current: d.balance + added - paid};
   });
@@ -1191,7 +1220,12 @@ function renderMktDetail() {
     document.getElementById('mktProfit').textContent = 0;
     return;
   }
-  const rows = groupOrders(orders.filter(o => o.marketerId === mid));
+  const mktDateFrom = document.getElementById('mktDateFrom').value;
+  const mktDateTo = document.getElementById('mktDateTo').value;
+  let mktFiltered = orders.filter(o => o.marketerId === mid && !o.mktSettled);
+  if (mktDateFrom) mktFiltered = mktFiltered.filter(o => o.date >= mktDateFrom);
+  if (mktDateTo) mktFiltered = mktFiltered.filter(o => o.date <= mktDateTo);
+  const rows = groupOrders(mktFiltered);
   let sales = 0, profit = 0;
   document.querySelector('#mktDetailTable tbody').innerHTML = rows.length ? rows.map(o => {
     const mp = o.salePrice - o.totalMarketerCost - o.marketerFee;
@@ -1207,38 +1241,47 @@ function renderMktDetail() {
   document.getElementById('mktProfit').textContent = profit;
 }
 mktDetailFilter.addEventListener('change', renderMktDetail);
+document.getElementById('mktDateFrom').addEventListener('change', renderMktDetail);
+document.getElementById('mktDateTo').addEventListener('change', renderMktDetail);
 
 // ====== كشوف المناديب ======
 function renderDrvDetail() {
   const did = +drvDetailFilter.value;
   if (!did) {
-    document.querySelector('#drvDetailTable tbody').innerHTML = '<tr><td colspan="9">اختر مندوب من القائمة</td></tr>';
+    document.querySelector('#drvDetailTable tbody').innerHTML = '<tr><td colspan="7">اختر مندوب من القائمة</td></tr>';
     document.getElementById('drvOrders').textContent = 0;
     document.getElementById('drvSales').textContent = 0;
     document.getElementById('drvFees').textContent = 0;
     document.getElementById('drvAdded').textContent = 0;
     return;
   }
-  const list = groupOrders(orders.filter(o => o.driverId === did));
+  const dateFrom = document.getElementById('drvDateFrom').value;
+  const dateTo = document.getElementById('drvDateTo').value;
+  let filtered = orders.filter(o => o.driverId === did && !o.drvSettled);
+  if (dateFrom) filtered = filtered.filter(o => o.date >= dateFrom);
+  if (dateTo) filtered = filtered.filter(o => o.date <= dateTo);
+  const list = groupOrders(filtered);
   let sales = 0, fees = 0, added = 0;
   document.querySelector('#drvDetailTable tbody').innerHTML = list.length ? list.map(o => {
     const da = o.salePrice - o.driverFee;
     sales += o.salePrice; fees += o.driverFee; added += da;
     return `<tr>
-      <td>${o.date||''}</td><td>${o.productName||''}</td><td>${o.quantity}</td>
+      <td>${o.date||''}</td><td>${o.productName||''}</td>
       <td>${o.salePrice}</td><td>${o.driverFee}</td>
       <td><strong>${da}</strong></td>
       <td>${o.customerName||''}</td>
       <td>${o.marketerName||'-'}</td>
       <td></td>
     </tr>`;
-  }).join('') : '<tr><td colspan="9">لا يوجد طلبات</td></tr>';
+  }).join('') : '<tr><td colspan="7">لا يوجد طلبات</td></tr>';
   document.getElementById('drvOrders').textContent = list.length;
   document.getElementById('drvSales').textContent = sales;
   document.getElementById('drvFees').textContent = fees;
   document.getElementById('drvAdded').textContent = added;
 }
 drvDetailFilter.addEventListener('change', renderDrvDetail);
+document.getElementById('drvDateFrom').addEventListener('change', renderDrvDetail);
+document.getElementById('drvDateTo').addEventListener('change', renderDrvDetail);
 
 // ====== المودال للكشوف ======
 const modal = document.getElementById('statementModal');
@@ -1249,9 +1292,14 @@ function showMktStatement() {
   const mid = +mktDetailFilter.value;
   if (!mid) { alert('اختار مسوق من القائمة أولاً'); return; }
   const m = marketers.find(x => x.id === mid);
-  const list = orders.filter(o => o.marketerId === mid);
-  const mktPmts = payments.filter(p => p.type === 'marketer' && p.targetId === mid);
+  const mktDateFrom = document.getElementById('mktDateFrom').value;
+  const mktDateTo = document.getElementById('mktDateTo').value;
+  let list = orders.filter(o => o.marketerId === mid && !o.mktSettled);
+  if (mktDateFrom) list = list.filter(o => o.date >= mktDateFrom);
+  if (mktDateTo) list = list.filter(o => o.date <= mktDateTo);
+  const mktPmts = payments.filter(p => p.type === 'marketer' && p.targetId === mid && !p.mktSettled && (!mktDateFrom || p.date >= mktDateFrom) && (!mktDateTo || p.date <= mktDateTo));
   let sales = 0, profit = 0;
+  const periodLabel = (mktDateFrom || mktDateTo) ? `من ${mktDateFrom || 'البداية'} إلى ${mktDateTo || 'الآن'}` : 'كل الفترة';
 
   // تجميع الدفعات حسب العملة
   const pmtsByCurrency = {};
@@ -1293,6 +1341,7 @@ function showMktStatement() {
 
   modalTitle.innerHTML = `📣 كشف حساب: ${new Date().toLocaleDateString('ar-SA')} - ${m ? m.name : ''}`;
   modalBody.innerHTML = `
+    <p style="text-align:center;font-size:12px;color:#1f4e78;margin-bottom:8px"><strong>الفترة: ${periodLabel}</strong></p>
     <div style="background:#e3f2fd;padding:12px;border-radius:8px;margin-bottom:12px;border-right:4px solid #1565c0;text-align:center">
       <div style="display:grid;grid-template-columns:${mktPmts.length ? '1fr 1fr 1fr' : '1fr'};gap:8px">
         <div><strong style="color:#2e7d32;font-size:20px;display:block">${profit}</strong><span style="font-size:11px;color:#666">إجمالي الربح</span></div>
@@ -1311,8 +1360,12 @@ function showDrvStatement() {
   const did = +drvDetailFilter.value;
   if (!did) { alert('اختار مندوب من القائمة أولاً'); return; }
   const d = drivers.find(x => x.id === did);
-  const list = orders.filter(o => o.driverId === did);
-  const drvPmts = payments.filter(p => p.type === 'driver' && p.targetId === did);
+  const dateFrom = document.getElementById('drvDateFrom').value;
+  const dateTo = document.getElementById('drvDateTo').value;
+  let list = orders.filter(o => o.driverId === did && !o.drvSettled);
+  if (dateFrom) list = list.filter(o => o.date >= dateFrom);
+  if (dateTo) list = list.filter(o => o.date <= dateTo);
+  const drvPmts = payments.filter(p => p.type === 'driver' && p.targetId === did && !p.drvSettled && (!dateFrom || p.date >= dateFrom) && (!dateTo || p.date <= dateTo));
   let sales = 0, fees = 0, added = 0, totalPaid = 0;
   const groupedDrv = groupOrders(list);
   const tableHTML = `<table style="margin-top:10px"><thead><tr>
@@ -1330,13 +1383,17 @@ function showDrvStatement() {
     ${drvPmts.map(p => { totalPaid += p.amount; return `<tr><td>${p.date}</td><td><strong>${p.amount}</strong></td><td>${p.method}</td><td style="font-size:10px">${p.note||''}</td></tr>`; }).join('')}
     </tbody></table>` : '';
 
-  const netBalance = d.balance + added - totalPaid;
+  // الرصيد الافتتاحي يُحسب فقط لو الكشف من بداية الطلبات (بدون فلتر "من تاريخ")
+  const openingBalance = dateFrom ? 0 : d.balance;
+  const netBalance = openingBalance + added - totalPaid;
+  const periodLabel = (dateFrom || dateTo) ? `من ${dateFrom || 'البداية'} إلى ${dateTo || 'الآن'}` : 'كل الفترة';
 
   modalTitle.innerHTML = `🚚 كشف حساب: ${d ? d.name : ''} (${d ? d.area : ''})`;
   modalBody.innerHTML = `
+    <p style="text-align:center;font-size:12px;color:#1f4e78;margin-bottom:8px"><strong>الفترة: ${periodLabel}</strong></p>
     <div style="background:#e3f2fd;padding:12px;border-radius:8px;margin-bottom:12px;border-right:4px solid #1565c0">
       <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;text-align:center">
-        <div><strong style="color:#1565c0;font-size:15px;display:block">${d.balance}</strong><span style="font-size:10px;color:#666">رصيد افتتاحي</span></div>
+        <div><strong style="color:#1565c0;font-size:15px;display:block">${openingBalance}</strong><span style="font-size:10px;color:#666">رصيد افتتاحي${dateFrom ? ' (غير محسوب لفترة محددة)' : ''}</span></div>
         <div><strong style="color:#2e7d32;font-size:15px;display:block">${added}</strong><span style="font-size:10px;color:#666">مضاف من طلبات</span></div>
         <div><strong style="color:#c62828;font-size:15px;display:block">${totalPaid}</strong><span style="font-size:10px;color:#666">دفعات لك</span></div>
         <div><strong style="color:#1565c0;font-size:18px;display:block">${netBalance}</strong><span style="font-size:10px;color:#666">الرصيد الصافي</span></div>
@@ -1466,16 +1523,16 @@ window.downloadPDFMkt = function() {
   const mid = +mktDetailFilter.value;
   if (!mid) { alert('اختار مسوق أولاً'); return; }
   const m = marketers.find(x => x.id === mid);
-  const list = orders.filter(o => o.marketerId === mid);
+  const list = groupOrders(orders.filter(o => o.marketerId === mid && !o.mktSettled));
   let sales = 0, profit = 0;
   const rows = list.map(o => {
-    const mp = (o.salePrice*o.quantity) - (o.marketerCost*o.quantity) - o.marketerFee;
-    sales += o.salePrice * o.quantity; profit += mp;
+    const mp = o.salePrice - o.totalMarketerCost - o.marketerFee;
+    sales += o.salePrice; profit += mp;
     return `<tr>
-      <td>${o.date||''}</td><td>${o.productName||''}</td><td>${o.quantity}</td>
-      <td>${o.salePrice}</td><td>${o.marketerCost}</td>
+      <td>${o.date||''}</td><td>${o.productName||''}</td>
+      <td>${o.salePrice}</td><td>${o.totalMarketerCost}</td>
       <td>${o.marketerFee}</td><td><strong>${mp}</strong></td>
-      <td>${o.customerName||''}</td><td>${o.status||''}</td>
+      <td>${o.customerName||''}</td>
     </tr>`;
   }).join('');
   const content = `
@@ -1495,8 +1552,8 @@ window.downloadPDFMkt = function() {
       </div>
     </div>
     <table>
-      <thead><tr><th>التاريخ</th><th>المنتج</th><th>الكمية</th><th>سعر بيع للزبون</th><th>سعر المنتج على المسوق</th><th>توصيل المسوق</th><th>ربح المسوق</th><th>اسم الزبون</th><th>الحالة</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="9">لا يوجد طلبات</td></tr>'}</tbody>
+      <thead><tr><th>التاريخ</th><th>المنتج</th><th>سعر بيع للزبون</th><th>سعر المنتج على المسوق</th><th>توصيل المسوق</th><th>ربح المسوق</th><th>اسم الزبون</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7">لا يوجد طلبات</td></tr>'}</tbody>
     </table>
   `;
   downloadPDF('كشف حساب ' + (m ? m.name : ''), content);
@@ -1506,18 +1563,17 @@ window.downloadPDFDrv = function() {
   const did = +drvDetailFilter.value;
   if (!did) { alert('اختار مندوب أولاً'); return; }
   const d = drivers.find(x => x.id === did);
-  const list = orders.filter(o => o.driverId === did);
+  const list = groupOrders(orders.filter(o => o.driverId === did && !o.drvSettled));
   let sales = 0, fees = 0, added = 0;
   const rows = list.map(o => {
-    const da = (o.salePrice*o.quantity) - o.driverFee;
-    sales += o.salePrice * o.quantity; fees += o.driverFee; added += da;
+    const da = o.salePrice - o.driverFee;
+    sales += o.salePrice; fees += o.driverFee; added += da;
     return `<tr>
-      <td>${o.date||''}</td><td>${o.productName||''}</td><td>${o.quantity}</td>
+      <td>${o.date||''}</td><td>${o.productName||''}</td>
       <td>${o.salePrice}</td><td>${o.driverFee}</td>
       <td><strong>${da}</strong></td>
       <td>${o.customerName||''}</td>
       <td>${o.marketerName||'-'}</td>
-      <td>${o.status||''}</td>
     </tr>`;
   }).join('');
   const content = `
@@ -1539,8 +1595,8 @@ window.downloadPDFDrv = function() {
       </div>
     </div>
     <table>
-      <thead><tr><th>التاريخ</th><th>المنتج</th><th>الكمية</th><th>سعر بيع للزبون</th><th>توصيل المندوب</th><th>يضاف للرصيد</th><th>اسم الزبون</th><th>المسوق</th><th>الحالة</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="9">لا يوجد طلبات</td></tr>'}</tbody>
+      <thead><tr><th>التاريخ</th><th>المنتج</th><th>سعر بيع للزبون</th><th>توصيل المندوب</th><th>يضاف للرصيد</th><th>اسم الزبون</th><th>المسوق</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7">لا يوجد طلبات</td></tr>'}</tbody>
     </table>
   `;
   downloadPDF('كشف حساب ' + (d ? d.name : ''), content);
@@ -1572,14 +1628,174 @@ document.querySelector('#mkt-detail').insertAdjacentHTML('afterbegin', `
   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
     <button class="btn btn-primary" onclick="showMktStatement()">👁️ عرض الكشف</button>
     <button class="btn btn-danger" onclick="downloadPDFMkt()">📄 تنزيل PDF</button>
+    <button class="btn btn-warn" onclick="settleMktAccount()">✅ تصفية الحساب (بدء كشف جديد)</button>
+    <button class="btn" style="background:#6a1b9a;color:#fff" onclick="showMktFullHistory()">📜 الكشف الكامل (كل الفترات)</button>
   </div>
 `);
 document.querySelector('#drv-detail').insertAdjacentHTML('afterbegin', `
   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
     <button class="btn btn-primary" onclick="showDrvStatement()">👁️ عرض الكشف</button>
     <button class="btn btn-danger" onclick="downloadPDFDrv()">📄 تنزيل PDF</button>
+    <button class="btn btn-warn" onclick="settleDrvAccount()">✅ تصفية الحساب (بدء كشف جديد)</button>
+    <button class="btn" style="background:#6a1b9a;color:#fff" onclick="showDrvFullHistory()">📜 الكشف الكامل (كل الفترات)</button>
   </div>
 `);
+
+// ====== الكشف الكامل: يشمل كل الفترات (المُصفّاة وغير المُصفّاة) ======
+function showMktFullHistory() {
+  const mid = +mktDetailFilter.value;
+  if (!mid) { alert('اختار مسوق من القائمة أولاً'); return; }
+  const m = marketers.find(x => x.id === mid);
+  const list = orders.filter(o => o.marketerId === mid);
+  const mktPmts = payments.filter(p => p.type === 'marketer' && p.targetId === mid);
+  if (!list.length) { alert('لا يوجد أي طلبات لهذا المسوق'); return; }
+
+  // تقسيم الطلبات حسب فترات التصفية
+  const settledDates = [...new Set(list.filter(o => o.mktSettled).map(o => o.mktSettled))].sort();
+  const periods = [];
+  let prevDate = null;
+  settledDates.forEach(sd => {
+    periods.push({ label: 'فترة منتهية في ' + sd, from: prevDate, to: sd, settled: sd });
+    prevDate = sd;
+  });
+  periods.push({ label: 'الفترة الحالية (لم تُصفَّ بعد)', from: prevDate, to: null, settled: null });
+
+  let totalProfitAll = 0, totalPaidAll = 0;
+  const sectionsHTML = periods.map(period => {
+    const periodOrders = groupOrders(list.filter(o => {
+      if (period.settled) return o.mktSettled === period.settled;
+      return !o.mktSettled;
+    }));
+    const periodPmts = mktPmts.filter(p => {
+      if (period.settled) return p.mktSettled === period.settled;
+      return !p.mktSettled;
+    });
+    if (!periodOrders.length && !periodPmts.length) return '';
+    let profit = 0;
+    const rows = periodOrders.map(o => {
+      const mp = o.salePrice - o.totalMarketerCost - o.marketerFee;
+      profit += mp;
+      return `<tr><td>${o.date||''}</td><td>${o.customerName||''}</td><td>${o.productName||''}</td>
+        <td>${o.salePrice}</td><td>${o.totalMarketerCost}</td><td>${o.marketerFee}</td>
+        <td><strong>${mp}</strong></td></tr>`;
+    }).join('');
+    const paid = periodPmts.reduce((s,p) => s + p.amount, 0);
+    totalProfitAll += profit; totalPaidAll += paid;
+    return `
+      <div style="margin-top:14px;background:#f5f5f5;border-radius:8px;padding:10px">
+        <h4 style="color:#6a1b9a;font-size:13px;margin-bottom:6px">${period.label}</h4>
+        <table style="margin-top:4px"><thead><tr>
+          <th>التاريخ</th><th>الزبون</th><th>المنتج</th><th>بيع</th><th>على المسوق</th><th>توصيل</th><th>الربح</th>
+        </tr></thead><tbody>${rows}</tbody></table>
+        <p style="margin-top:6px;font-size:12px"><strong>ربح الفترة: ${profit} ر.س | المدفوع: ${paid} ر.س</strong></p>
+      </div>`;
+  }).join('');
+
+  modalTitle.innerHTML = `📜 الكشف الكامل لكل الفترات: ${m ? m.name : ''}`;
+  modalBody.innerHTML = `
+    <div style="background:#ede7f6;padding:12px;border-radius:8px;margin-bottom:12px;text-align:center">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div><strong style="color:#2e7d32;font-size:18px;display:block">${totalProfitAll}</strong><span style="font-size:11px;color:#666">إجمالي الربح (كل الفترات)</span></div>
+        <div><strong style="color:#c62828;font-size:18px;display:block">${totalPaidAll}</strong><span style="font-size:11px;color:#666">إجمالي المدفوع (كل الفترات)</span></div>
+      </div>
+    </div>
+    ${sectionsHTML}
+    <p style="margin-top:12px;font-size:11px;color:#999;text-align:center">تاريخ الإصدار: ${new Date().toLocaleString('ar-SA')}</p>
+  `;
+  modal.classList.add('active');
+}
+
+function showDrvFullHistory() {
+  const did = +drvDetailFilter.value;
+  if (!did) { alert('اختار مندوب من القائمة أولاً'); return; }
+  const d = drivers.find(x => x.id === did);
+  const list = orders.filter(o => o.driverId === did);
+  const drvPmts = payments.filter(p => p.type === 'driver' && p.targetId === did);
+  if (!list.length) { alert('لا يوجد أي طلبات لهذا المندوب'); return; }
+
+  const settledDates = [...new Set(list.filter(o => o.drvSettled).map(o => o.drvSettled))].sort();
+  const periods = [];
+  let prevDate = null;
+  settledDates.forEach(sd => {
+    periods.push({ label: 'فترة منتهية في ' + sd, settled: sd });
+    prevDate = sd;
+  });
+  periods.push({ label: 'الفترة الحالية (لم تُصفَّ بعد)', settled: null });
+
+  let totalAddedAll = 0, totalPaidAll = 0;
+  const sectionsHTML = periods.map(period => {
+    const periodOrders = groupOrders(list.filter(o => period.settled ? o.drvSettled === period.settled : !o.drvSettled));
+    const periodPmts = drvPmts.filter(p => period.settled ? p.drvSettled === period.settled : !p.drvSettled);
+    if (!periodOrders.length && !periodPmts.length) return '';
+    let added = 0;
+    const rows = periodOrders.map(o => {
+      const da = o.salePrice - o.driverFee;
+      added += da;
+      return `<tr><td>${o.date||''}</td><td>${o.productName||''}</td>
+        <td>${o.salePrice}</td><td>${o.driverFee}</td><td><strong>${da}</strong></td>
+        <td>${o.customerName||''}</td></tr>`;
+    }).join('');
+    const paid = periodPmts.reduce((s,p) => s + p.amount, 0);
+    totalAddedAll += added; totalPaidAll += paid;
+    return `
+      <div style="margin-top:14px;background:#f5f5f5;border-radius:8px;padding:10px">
+        <h4 style="color:#6a1b9a;font-size:13px;margin-bottom:6px">${period.label}</h4>
+        <table style="margin-top:4px"><thead><tr>
+          <th>التاريخ</th><th>المنتج</th><th>بيع</th><th>توصيل</th><th>يضاف</th><th>الزبون</th>
+        </tr></thead><tbody>${rows}</tbody></table>
+        <p style="margin-top:6px;font-size:12px"><strong>مضاف للفترة: ${added} ر.س | المدفوع: ${paid} ر.س</strong></p>
+      </div>`;
+  }).join('');
+
+  modalTitle.innerHTML = `📜 الكشف الكامل لكل الفترات: ${d ? d.name : ''}`;
+  modalBody.innerHTML = `
+    <div style="background:#ede7f6;padding:12px;border-radius:8px;margin-bottom:12px;text-align:center">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div><strong style="color:#2e7d32;font-size:18px;display:block">${totalAddedAll}</strong><span style="font-size:11px;color:#666">إجمالي المضاف (كل الفترات)</span></div>
+        <div><strong style="color:#c62828;font-size:18px;display:block">${totalPaidAll}</strong><span style="font-size:11px;color:#666">إجمالي المدفوع (كل الفترات)</span></div>
+      </div>
+    </div>
+    ${sectionsHTML}
+    <p style="margin-top:12px;font-size:11px;color:#999;text-align:center">تاريخ الإصدار: ${new Date().toLocaleString('ar-SA')}</p>
+  `;
+  modal.classList.add('active');
+}
+
+// ====== تصفية الحساب: أرشفة الطلبات والدفعات القديمة وبدء كشف جديد ======
+function settleMktAccount() {
+  const mid = +mktDetailFilter.value;
+  if (!mid) { alert('اختار مسوق من القائمة أولاً'); return; }
+  const m = marketers.find(x => x.id === mid);
+  const list = orders.filter(o => o.marketerId === mid && !o.mktSettled);
+  if (!list.length) { alert('لا يوجد طلبات لتصفيتها لهذا المسوق'); return; }
+  if (!confirm('✅ تصفية حساب "' + (m ? m.name : '') + '"؟\n\nسيتم أرشفة كل الطلبات والدفعات الحالية، وسيبدأ كشف جديد من الصفر.\nالبيانات القديمة تبقى محفوظة ولن تُحذف.')) return;
+  const today = new Date().toISOString().slice(0,10);
+  orders.forEach(o => { if (o.marketerId === mid && !o.mktSettled) o.mktSettled = today; });
+  payments.forEach(p => { if (p.type === 'marketer' && p.targetId === mid && !p.mktSettled) p.mktSettled = today; });
+  persistAll(); renderMktDetail();
+  alert('✅ تمت تصفية الحساب. الكشف الجديد يبدأ من الآن.');
+}
+
+function settleDrvAccount() {
+  const did = +drvDetailFilter.value;
+  if (!did) { alert('اختار مندوب من القائمة أولاً'); return; }
+  const d = drivers.find(x => x.id === did);
+  const list = orders.filter(o => o.driverId === did && !o.drvSettled);
+  if (!list.length) { alert('لا يوجد طلبات لتصفيتها لهذا المندوب'); return; }
+  if (!confirm('✅ تصفية حساب "' + (d ? d.name : '') + '"؟\n\nسيتم أرشفة كل الطلبات والدفعات الحالية، وسيبدأ كشف جديد من الصفر.\nالبيانات القديمة تبقى محفوظة ولن تُحذف.\n\nملاحظة: الرصيد الافتتاحي للمندوب سيُحدّث تلقائيًا بالمبلغ المتبقي له.')) return;
+  const today = new Date().toISOString().slice(0,10);
+  // حساب الرصيد المتبقي قبل التصفية وتحديثه كرصيد افتتاحي جديد
+  let added = 0;
+  list.forEach(o => { added += o.salePrice - o.driverFee; });
+  const drvPmts = payments.filter(p => p.type === 'driver' && p.targetId === did && !p.drvSettled);
+  let totalPaid = 0;
+  drvPmts.forEach(p => totalPaid += p.amount);
+  if (d) d.balance = d.balance + added - totalPaid;
+  orders.forEach(o => { if (o.driverId === did && !o.drvSettled) o.drvSettled = today; });
+  payments.forEach(p => { if (p.type === 'driver' && p.targetId === did && !p.drvSettled) p.drvSettled = today; });
+  persistAll(); refreshSelects(); renderDrvDetail();
+  alert('✅ تمت تصفية الحساب. الرصيد الجديد: ' + (d ? d.balance : 0) + ' ر.س');
+}
 
 // ====== تصدير / استيراد البيانات ======
 window.exportData = function() {
@@ -1727,360 +1943,4 @@ function renderPayments() {
     <td><strong>${p.amount}</strong></td>
     <td>${p.currency||''}</td>
     <td>${p.method||''}</td>
-    <td style="font-size:10px">${p.note||''}</td>
-    <td><button class="btn btn-danger" onclick="deletePayment(${p.id})" style="padding:2px 6px;font-size:10px">✕</button></td>
-  </tr>`).join('') : '<tr><td colspan="8">لا يوجد دفعات مسجلة</td></tr>';
-}
-window.deletePayment = (id) => {
-  if (confirm('حذف الدفعة؟')) { payments = payments.filter(p => p.id !== id); persistAll(); renderAll(); }
-};
-document.getElementById('pmtSearchInput').addEventListener('input', renderPayments);
-
-// ====== إضافة بيانات ======
-document.getElementById('addDriverBtn').onclick = () => {
-  const name = document.getElementById('dName').value.trim();
-  const area = document.getElementById('dArea').value.trim();
-  const bal = +document.getElementById('dBalance').value || 0;
-  if (!name) { alert('اكتب اسم المندوب'); return; }
-  drivers.push({id: Date.now(), name, area, balance: bal});
-  persistAll(); refreshSelects();
-  document.getElementById('dName').value = '';
-  document.getElementById('dArea').value = '';
-  document.getElementById('dBalance').value = 0;
-};
-document.getElementById('addMarketerBtn').onclick = () => {
-  const name = document.getElementById('mName').value.trim();
-  if (!name) { alert('اكتب اسم المسوق'); return; }
-  marketers.push({id: Date.now(), name});
-  persistAll(); refreshSelects();
-  document.getElementById('mName').value = '';
-};
-document.getElementById('addProductBtn').onclick = () => {
-  const name = document.getElementById('pName').value.trim();
-  const cost = +document.getElementById('pCost').value;
-  if (!name) { alert('اكتب اسم المنتج'); return; }
-  products.push({id: Date.now(), name, cost});
-  persistAll(); refreshSelects(); renderProductsList();
-  document.getElementById('pName').value = '';
-  document.getElementById('pCost').value = 0;
-};
-
-function renderProductsList() {
-  const tbody = document.querySelector('#productsListTable tbody');
-  if (!tbody) return;
-  tbody.innerHTML = products.length ? products.map(p => `<tr>
-    <td>${p.name}</td>
-    <td>${p.cost}</td>
-    <td><button class="btn btn-danger" style="padding:4px 10px;font-size:12px" onclick="deleteProduct(${p.id})">🗑️ حذف</button></td>
-  </tr>`).join('') : '<tr><td colspan="3">لا يوجد منتجات</td></tr>';
-}
-
-function deleteProduct(id) {
-  const p = products.find(x => x.id === id);
-  if (!confirm('🗑️ حذف "' + (p ? p.name : '') + '" من قائمة المنتجات؟\n\nملاحظة: الطلبات القديمة المسجلة بهذا المنتج لن تتأثر.')) return;
-  products = products.filter(x => x.id !== id);
-  persistAll(); refreshSelects(); renderProductsList();
-}
-
-// ====== تهيئة ======
-function renderAll() {
-  refreshSelects();
-  refreshPmtSelects();
-  renderProductsList();
-  renderOrders();
-  renderInv();
-  renderMoney();
-  renderPayments();
-  renderMktDetail();
-  renderDrvDetail();
-}
-
-document.getElementById('date').value = new Date().toISOString().slice(0,10);
-renderAll();
-recalc();
-
-// ====== نظام استعادة تلقائي من IndexedDB ======
-(async function autoRestore() {
-  // تحقق لو localStorage فاضي والطلبات صفر
-  const hasData = orders.length > 0 || payments.length > 0;
-  if (hasData) return;
-  const idbData = await restoreFromIDB();
-  if (!idbData) return;
-  // لو فيه بيانات في IndexedDB وحدّث من localStorage
-  const idbOrders = idbData[LS.ORD];
-  const idbPayments = idbData[LS.PMT];
-  const idbInv = idbData[LS.INV];
-  if (idbOrders && idbOrders.length > 0) {
-    if (confirm('⚠️ تم العثور على نسخة احتياطية محفوظة!\n\nعدد الطلبات: ' + idbOrders.length + '\nعدد الدفعات: ' + (idbPayments ? idbPayments.length : 0) + '\n\nهل تريد استرجاعها؟')) {
-      if (idbOrders) { orders = idbOrders; save(LS.ORD, orders); }
-      if (idbPayments) { payments = idbPayments; save(LS.PMT, payments); }
-      if (idbInv) { inventory = idbInv; save(LS.INV, inventory); }
-      renderAll();
-      alert('✅ تم استرجاع النسخة الاحتياطية بنجاح');
-    }
-  }
-})();
-
-// ====== تنبيه تلقائي للنسخ الاحتياطي كل 7 أيام ======
-function checkBackupReminder() {
-  const lastBackup = localStorage.getItem('m3.lastBackup');
-  const lastSave = localStorage.getItem('m3.lastSave');
-  if (!lastSave) return;
-  const days = (Date.now() - new Date(lastSave).getTime()) / (1000 * 60 * 60 * 24);
-  if ((!lastBackup || (Date.now() - new Date(lastBackup).getTime()) / (1000 * 60 * 60 * 24) > 7) && orders.length > 5) {
-    setTimeout(() => {
-      const reminder = document.createElement('div');
-      reminder.style.cssText = 'position:fixed;bottom:80px;left:15px;right:15px;background:linear-gradient(135deg,#ef6c00,#e65100);color:#fff;padding:14px 16px;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,0.4);z-index:99997;display:flex;align-items:center;gap:10px;font-size:13px;direction:rtl';
-      reminder.innerHTML = '<div style="font-size:28px">💾</div><div style="flex:1"><strong style="display:block;margin-bottom:2px">تذكير: صدّر نسخة احتياطية</strong><span style="font-size:11px;opacity:0.9">مرّ وقت بدون تصدير. البيانات مهمة، احفظها في ملف.</span></div><button onclick="exportData(); localStorage.setItem(\'m3.lastBackup\', new Date().toISOString()); this.parentNode.remove()" style="background:#fff;color:#ef6c00;border:none;padding:8px 14px;border-radius:6px;font-weight:700;cursor:pointer;font-size:12px;white-space:nowrap">تصدير</button><button onclick="this.parentNode.remove()" style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.3);padding:6px 10px;border-radius:6px;cursor:pointer">✕</button>';
-      document.body.appendChild(reminder);
-    }, 5000);
-  }
-}
-checkBackupReminder();
-
-// ====== PWA - Service Worker ======
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js')
-      .then(reg => {
-        console.log('✅ PWA ready');
-        // تحقق من التحديثات
-        reg.addEventListener('updatefound', () => {
-          const newWorker = reg.installing;
-          if (newWorker) {
-            newWorker.addEventListener('statechange', () => {
-              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                // في تحديث جديد
-                showUpdateBanner();
-              }
-            });
-          }
-        });
-      })
-      .catch(err => console.log('SW error:', err));
-  });
-}
-
-function showUpdateBanner() {
-  const banner = document.createElement('div');
-  banner.style.cssText = 'position:fixed;top:15px;left:15px;right:15px;background:#2e7d32;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 4px 12px rgba(0,0,0,0.3);z-index:99998;display:flex;align-items:center;gap:10px;font-size:13px;direction:rtl';
-  banner.innerHTML = '<div style="font-size:24px">🔄</div><div style="flex:1"><strong>فيه تحديث جديد</strong></div><button id="updateBtn" style="background:#fff;color:#2e7d32;border:none;padding:6px 12px;border-radius:6px;font-weight:700;cursor:pointer">تحديث</button><button onclick="this.parentNode.remove()" style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.3);padding:4px 8px;border-radius:6px;cursor:pointer">✕</button>';
-  document.body.appendChild(banner);
-  document.getElementById('updateBtn').onclick = () => {
-    navigator.serviceWorker.getRegistration().then(reg => {
-      if (reg && reg.waiting) {
-        reg.waiting.postMessage({type: 'SKIP_WAITING'});
-      }
-    });
-    location.reload();
-  };
-}
-
-// إظهار التطبيق بعد التحميل
-window.addEventListener('load', () => {
-  setTimeout(() => {
-    document.getElementById('splashScreen').style.display = 'none';
-    document.getElementById('mainContainer').style.display = 'block';
-  }, 600);
-});
-
-// ====== إشعار التثبيت ======
-let deferredPrompt;
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  deferredPrompt = e;
-  setTimeout(showInstallPrompt, 3000);
-});
-
-function showInstallPrompt() {
-  if (localStorage.getItem('installDismissed') === '1') return;
-  const banner = document.createElement('div');
-  banner.id = 'installBanner';
-  banner.style.cssText = 'position:fixed;bottom:15px;left:15px;right:15px;background:linear-gradient(135deg,#c00000,#8b0000);color:#fff;padding:14px 16px;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,0.4);z-index:99998;display:flex;align-items:center;gap:10px;font-size:13px;direction:rtl';
-  banner.innerHTML = '<div style="font-size:28px">📲</div><div style="flex:1"><strong style="display:block;margin-bottom:2px">ثبّت التطبيق على جوالك</strong><span style="font-size:11px;opacity:0.9">شغّل أوفلاين + وصول سريع من الشاشة الرئيسية</span></div><button id="installBtn" style="background:#fff;color:#c00000;border:none;padding:8px 14px;border-radius:6px;font-weight:700;cursor:pointer;font-size:12px;white-space:nowrap">تثبيت</button><button id="dismissBtn" style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,0.3);padding:6px 10px;border-radius:6px;cursor:pointer;font-size:14px">✕</button>';
-  document.body.appendChild(banner);
-  document.getElementById('installBtn').onclick = async () => {
-    banner.remove();
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      deferredPrompt = null;
-      if (outcome === 'accepted') alert('✅ تم تثبيت التطبيق!\n\nدلوقتي هتلاقيه على الشاشة الرئيسية');
-    } else {
-      alert('لتثبيت التطبيق:\n\n📱 آيفون: اضغط زرار المشاركة (⬆️) ثم "Add to Home Screen"\n\n📱 أندرويد: اضغط القائمة (⋮) ثم "Add to Home Screen" أو "تثبيت التطبيق"');
-    }
-  };
-  document.getElementById('dismissBtn').onclick = () => { banner.remove(); localStorage.setItem('installDismissed', '1'); };
-}
-
-function supProductOptions() {
-  return '<option value="">-- اختر منتج --</option>' + products.map(p => `<option value="${p.name}">${p.name}</option>`).join('');
-}
-// ====== التاجر ======
-function renderSupplier() {
-  const totalOrders = supplierData.orders.reduce((s,o) => s + o.qty * o.unitPrice, 0);
-  const totalPaid = supplierData.payments.reduce((s,p) => s + p.amount, 0);
-  const initBal = supplierData.initialBalance || 0;
-  const initType = supplierData.balanceType || 'علينا';
-  const initVal = initType === 'علينا' ? initBal : -initBal;
-  const balance = initVal + totalOrders - totalPaid;
-
-  document.getElementById('supTotalOrders').textContent = totalOrders;
-  document.getElementById('supTotalPaid').textContent = totalPaid;
-  document.getElementById('supBalance').textContent = Math.abs(balance);
-  document.getElementById('supBalance').style.color = balance > 0 ? '#c62828' : '#2e7d32';
-
-  document.getElementById('supInitialBalance').value = initBal;
-  document.getElementById('supBalanceType').value = initType;
-  document.getElementById('supBalanceDisplay').innerHTML = initBal ?
-    `الرصيد الافتتاحي: <strong>${initBal}</strong> ر.س <span style="color:${initType==='علينا'?'#c62828':'#2e7d32'}">(${initType})</span>` : '';
-
-  // جدول الحركات
-  // تجميع طلبيات نفس اليوم في سطر واحد
-  const groupedOrders = {};
-  supplierData.orders.forEach(o => {
-    const key = o.date + '|' + (o.note||'');
-    if (!groupedOrders[key]) groupedOrders[key] = {id:o.id, date:o.date, note:o.note||'', items:[], total:0, rowType:'order'};
-    groupedOrders[key].items.push(o.productName + ' × ' + o.qty);
-    groupedOrders[key].total += o.qty * o.unitPrice;
-  });
-  const rows = [
-    ...Object.values(groupedOrders),
-    ...supplierData.payments.map(p => ({...p, rowType:'payment', total:p.amount}))
-  ].sort((a,b) => (a.date||'').localeCompare(b.date||''));
-
-  document.querySelector('#supTable tbody').innerHTML = rows.length ? rows.map(r => `<tr style="${r.rowType==='payment'?'background:#fff8e1':''}">
-    <td>${r.date||''}</td>
-    <td>${r.rowType==='order'?'📦 طلبية':'💸 دفعة'}</td>
-    <td>${r.rowType==='order'? r.items.join(' + ')+(r.note?' - '+r.note:'') : (r.method||'')+(r.note?' - '+r.note:'')}</td>
-    <td><strong style="color:${r.rowType==='order'?'#c62828':'#2e7d32'}">${r.rowType==='order'?'+':'-'}${r.total}</strong></td>
-    <td><button class="btn btn-danger" style="padding:2px 8px;font-size:11px" onclick="deleteSupRow('${r.rowType}','${r.id}')">🗑️</button></td>
-  </tr>`).join('') : '<tr><td colspan="5">لا يوجد حركات</td></tr>';
-}
-
-function deleteSupRow(type, id) {
-  if (!confirm('حذف هذا السجل؟')) return;
-  if (type === 'order') supplierData.orders = supplierData.orders.filter(o => String(o.id) !== String(id));
-  else supplierData.payments = supplierData.payments.filter(p => String(p.id) !== String(id));
-  persistAll(); renderSupplier();
-}
-
-function showSupplierStatement() {
-  const totalOrders = supplierData.orders.reduce((s,o) => s + o.qty * o.unitPrice, 0);
-  const totalPaid = supplierData.payments.reduce((s,p) => s + p.amount, 0);
-  const initBal = supplierData.initialBalance || 0;
-  const initType = supplierData.balanceType || 'علينا';
-  const initVal = initType === 'علينا' ? initBal : -initBal;
-  const balance = initVal + totalOrders - totalPaid;
-
-  // تجميع طلبيات نفس اليوم في سطر واحد
-  const gOrders = {};
-  supplierData.orders.forEach(o => {
-    const key = o.date + '|' + (o.note||'');
-    if (!gOrders[key]) gOrders[key] = {id:o.id, date:o.date, note:o.note||'', items:[], total:0, rowType:'order'};
-    gOrders[key].items.push(o.productName + ' × ' + o.qty);
-    gOrders[key].total += o.qty * o.unitPrice;
-  });
-  const rows = [
-    ...Object.values(gOrders),
-    ...supplierData.payments.map(p => ({...p, rowType:'payment', total:p.amount}))
-  ].sort((a,b) => (a.date||'').localeCompare(b.date||''));
-
-  modalTitle.innerHTML = '🏪 كشف حساب التاجر';
-  modalBody.innerHTML = `
-    <div style="background:#e3f2fd;padding:12px;border-radius:8px;margin-bottom:12px;text-align:center">
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
-        <div><strong style="color:#1f4e78;font-size:18px;display:block">${totalOrders}</strong><span style="font-size:11px;color:#666">إجمالي المشتريات</span></div>
-        <div><strong style="color:#2e7d32;font-size:18px;display:block">${totalPaid}</strong><span style="font-size:11px;color:#666">إجمالي المدفوع</span></div>
-        <div><strong style="color:${balance>0?'#c62828':'#2e7d32'};font-size:18px;display:block">${Math.abs(balance)}</strong><span style="font-size:11px;color:#666">${balance>0?'علينا':'لينا'}</span></div>
-      </div>
-    </div>
-    <table style="margin-top:10px"><thead><tr><th>التاريخ</th><th>المنتجات</th><th>المبلغ</th></tr></thead><tbody>
-    ${initBal ? `<tr style="background:#e8f5e9"><td>-</td><td>رصيد افتتاحي (${initType})</td><td><strong>${initBal}</strong></td></tr>` : ''}
-    ${rows.map(r => `<tr style="${r.rowType==='payment'?'background:#fff8e1':''}">
-      <td>${r.date||''}</td>
-      <td>${r.rowType==='order' ? r.items.join(' + ')+(r.note?' - '+r.note:'') : '💸 دفعة - '+(r.method||'')+(r.note?' - '+r.note:'')}</td>
-      <td><strong style="color:${r.rowType==='order'?'#c62828':'#2e7d32'}">${r.rowType==='order'?'+':'-'}${r.total}</strong></td>
-    </tr>`).join('')}
-    </tbody></table>
-    <div style="margin-top:10px;background:#fff3e0;padding:10px;border-radius:8px;text-align:center">
-      <strong style="color:${balance>0?'#c62828':'#2e7d32'};font-size:16px">المتبقي ${balance>0?'علينا':'لينا'}: ${Math.abs(balance)} ر.س</strong>
-    </div>
-    <p style="margin-top:12px;font-size:11px;color:#999;text-align:center">تاريخ الإصدار: ${new Date().toLocaleString('ar-SA')}</p>
-  `;
-  modal.classList.add('active');
-}
-
-// أحداث صفحة التاجر
-document.getElementById('supSaveBalanceBtn').onclick = () => {
-  supplierData.initialBalance = +document.getElementById('supInitialBalance').value;
-  supplierData.balanceType = document.getElementById('supBalanceType').value;
-  persistAll(); renderSupplier();
-  alert('✅ تم حفظ الرصيد الافتتاحي');
-};
-
-document.getElementById('supAddProductBtn').onclick = () => {
-  const container = document.getElementById('supProductsContainer');
-  const count = container.querySelectorAll('.sup-product-row').length + 1;
-  const row = document.createElement('div');
-  row.className = 'sup-product-row';
-  row.style = 'border:1px solid #d0e4f7;border-radius:8px;padding:10px;margin-bottom:8px;background:#f5faff';
-  row.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-      <span style="font-weight:bold;color:#1f4e78;font-size:13px">📦 منتج ${count}</span>
-      <button type="button" onclick="this.closest('.sup-product-row').remove()" style="background:#c00;color:#fff;border:none;border-radius:5px;padding:2px 8px;cursor:pointer;font-size:13px">✕</button>
-    </div>
-    <div class="grid-3">
-      <div class="form-group"><label>اسم المنتج</label><select class="supProductName">${supProductOptions()}</select></div>
-      <div class="form-group"><label>الكمية</label><input type="number" class="supQty" value="1" min="1"></div>
-      <div class="form-group"><label>سعر الوحدة (ر.س)</label><input type="number" class="supUnitPrice" value="0"></div>
-    </div>`;
-  container.appendChild(row);
-};
-
-document.getElementById('supAddOrderBtn').onclick = () => {
-  const date = document.getElementById('supOrderDate').value;
-  if (!date) { alert('اختر التاريخ'); return; }
-  const rows = document.querySelectorAll('.sup-product-row');
-  const note = document.getElementById('supOrderNote').value;
-  const baseId = Date.now();
-  let added = 0;
-  rows.forEach((row, i) => {
-    const productName = row.querySelector('.supProductName').value;
-    const qty = +row.querySelector('.supQty').value || 1;
-    const unitPrice = +row.querySelector('.supUnitPrice').value || 0;
-    if (!productName) return;
-    supplierData.orders.push({id: baseId + i, date, productName, qty, unitPrice, note: i===0 ? note : ''});
-    added++;
-  });
-  if (!added) { alert('اكتب اسم منتج واحد على الأقل'); return; }
-  // إعادة ضبط الفورم
-  const container = document.getElementById('supProductsContainer');
-  container.querySelectorAll('.sup-product-row').forEach((r,i) => { if(i>0) r.remove(); });
-  const first = container.querySelector('.sup-product-row');
-  if (first) { first.querySelector('.supProductName').value=''; first.querySelector('.supQty').value=1; first.querySelector('.supUnitPrice').value=0; }
-  document.getElementById('supOrderNote').value = '';
-  persistAll(); renderSupplier();
-  alert('✅ تمت إضافة الطلبية (' + added + ' منتج)');
-};
-
-document.getElementById('supAddPayBtn').onclick = () => {
-  const amount = +document.getElementById('supPayAmount').value || 0;
-  const date = document.getElementById('supPayDate').value;
-  if (!amount) { alert('ادخل المبلغ'); return; }
-  if (!date) { alert('اختر التاريخ'); return; }
-  supplierData.payments.push({id: Date.now(), date, amount, method: document.getElementById('supPayMethod').value, note: document.getElementById('supPayNote').value});
-  document.getElementById('supPayAmount').value = 0;
-  document.getElementById('supPayNote').value = '';
-  persistAll(); renderSupplier();
-  alert('✅ تمت إضافة الدفعة');
-};
-
-// تعيين تاريخ اليوم لحقول التاجر
-document.getElementById('supOrderDate').value = new Date().toISOString().split('T')[0];
-document.getElementById('supPayDate').value = new Date().toISOString().split('T')[0];
-renderSupplier();
-
-</script>
-</body>
-</html>
+    <td style="font-size:10p
